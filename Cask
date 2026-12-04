@@ -6,4 +6,5 @@
 (package-file "scratch-comment.el")
 
 (development
- (depends-on "cort"))
+ (depends-on "cort")
+ (depends-on "package-lint"))

@@ -7,13 +7,13 @@ PACKAGE_NAME := scratch-comment
 REPO_NAME    := scratch-comment.el
 
 EMACS        ?= emacs
-ELS          := $(shell cask files)
+ELS          := $(PACKAGE_NAME).el
 
 GIT_HOOKS    := pre-commit
 
 ##################################################
 
-.PHONY: all git-hook help build test clean
+.PHONY: all git-hook help build lint test clean
 
 all: git-hook help
 
@@ -28,6 +28,7 @@ help:
 	$(info ========)
 	$(info   - make          # Install git-hook to your local .git folder)
 	$(info   - make build    # Compile Elisp files)
+	$(info   - make lint     # Run package-lint and checkdoc)
 	$(info   - make test     # Compile Elisp files and test $(PACKAGE_NAME))
 	$(info )
 	$(info Cleaning)
@@ -40,8 +41,8 @@ help:
 
 ##############################
 
-%.elc: %.el .cask
-	cask exec $(EMACS) -Q --batch -f batch-byte-compile $<
+%.elc: %.el
+	$(EMACS) -Q --batch --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $<
 
 .cask: Cask
 	cask install
@@ -51,7 +52,20 @@ help:
 
 build: $(ELS:%.el=%.elc)
 
-test: build
+define CHECKDOC
+(let* ((failed nil)
+       (checkdoc-create-error-function
+        (lambda (text &rest _) (message "%s" text) (setq failed t) nil)))
+  (dolist (file command-line-args-left)
+    (checkdoc-file file))
+  (kill-emacs (if failed 1 0)))
+endef
+
+lint: .cask
+	cask exec $(EMACS) -Q --batch -l package-lint -f package-lint-batch-and-exit $(ELS)
+	$(EMACS) -Q --batch -l checkdoc --eval '$(strip $(CHECKDOC))' $(ELS)
+
+test: build .cask
 	cask exec $(EMACS) -Q --batch -L . -l $(PACKAGE_NAME)-tests.el -f cort-test-run
 
 clean:

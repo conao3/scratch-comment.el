@@ -1,4 +1,4 @@
-;;; scratch-comment.el --- Insert Elisp result as comment in scratch buffer  -*- lexical-binding: t; -*-
+;;; scratch-comment.el --- Comment on Elisp results  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2020  Naoya Yamashita
 
@@ -45,103 +45,66 @@
 
 ;;; Functions
 
-(defvar scratch-comment-buffer nil)
+(defun scratch-comment--eval-output ()
+  "Evaluate the sexp before point and return its output as a string."
+  (let ((source (current-buffer)))
+    (with-temp-buffer
+      (let* ((standard-output (current-buffer))
+             (value (with-current-buffer source
+                      (let ((debug-on-error (or eval-expression-debug-on-error
+                                                debug-on-error)))
+                        (eval (eval-sexp-add-defvars (elisp--preceding-sexp))
+                              lexical-binding)))))
+        (goto-char (point-max))
+        (unless (bolp)
+          (insert "\n"))
+        (with-current-buffer source
+          (let ((print-length eval-expression-print-length)
+                (print-level eval-expression-print-level))
+            (prin1 value standard-output)))
+        (buffer-substring-no-properties (point-min) (point-max))))))
 
-(defun scratch-comment--elisp--eval-last-sexp-print-value
-    (value output &optional no-truncate char-print-limit)
-  "Print VALUE to OUTPUT.
-For NO-TRUNCATE and CHAR-PRINT-LIMIT see `eval-expression-get-print-arguments'.
-see `elisp--eval-last-sexp-print-value'."
-  (let* ((unabbreviated (let ((print-length nil) (print-level nil))
-                          (prin1-to-string value)))
-         (eval-expression-print-maximum-character char-print-limit)
-         (print-length (unless no-truncate eval-expression-print-length))
-         (print-level  (unless no-truncate eval-expression-print-level))
-         (beg (point))
-         end)
-    (prog1 (prin1 value output)
-      (let ((str (and char-print-limit (eval-expression-print-format value))))
-	(if str (princ str output)))
-      (setq end (point))
-      (when (and (bufferp output)
-		 (or print-length
-		     print-level)
-		 (not (string= unabbreviated
-			       (buffer-substring-no-properties beg end))))
-	(last-sexp-setup-props beg end value
-			       unabbreviated
-			       (buffer-substring-no-properties beg end))))))
-
-(defun scratch-comment--elisp--eval-last-sexp (eval-last-sexp-arg-internal)
-  "Evaluate sexp before point; print value in the echo area.
-If EVAL-LAST-SEXP-ARG-INTERNAL is non-nil, print output into
-current buffer.  If EVAL-LAST-SEXP-ARG-INTERNAL is `0', print
-output with no limit on the length and level of lists, and
-include additional formats for integers \(octal, hexadecimal, and
-character).
-see `elisp--eval-last-sexp'."
-  (pcase-let*
-      ((`(,_insert-value ,no-truncate ,char-print-limit)
-        (eval-expression-get-print-arguments eval-last-sexp-arg-internal)))
-    ;; Setup the lexical environment if lexical-binding is enabled.
-    (scratch-comment--elisp--eval-last-sexp-print-value
-     (let ((standard-output scratch-comment-buffer))
-       (eval (eval-sexp-add-defvars (elisp--preceding-sexp)) lexical-binding))
-     scratch-comment-buffer no-truncate char-print-limit)))
-
-(defun scratch-comment--eval-last-sexp (eval-last-sexp-arg-internal)
-  "Evaluate sexp before point; print value in the echo area.
-Interactively, with a non `-' prefix argument, print output into
-current buffer.
-
-Normally, this function truncates long output according to the
-value of the variables `eval-expression-print-length' and
-`eval-expression-print-level'.  With a prefix argument of zero,
-however, there is no such truncation.
-Integer values are printed in several formats (decimal, octal,
-and hexadecimal).  When the prefix argument is -1 or the value
-doesn't exceed `eval-expression-print-maximum-character', an
-integer value is also printed as a character of that codepoint.
-
-If `eval-expression-debug-on-error' is non-nil, which is the default,
-this command arranges for all errors to enter the debugger.
-
-EVAL-LAST-SEXP-ARG-INTERNAL is interactive argument.
-
-see `eval-last-sexp'."
-  (interactive "P")
-  (if (null eval-expression-debug-on-error)
-      (scratch-comment--elisp--eval-last-sexp eval-last-sexp-arg-internal)
-    (let ((value
-	   (let ((debug-on-error elisp--eval-last-sexp-fake-value))
-	     (cons (scratch-comment--elisp--eval-last-sexp eval-last-sexp-arg-internal)
-		   debug-on-error))))
-      (unless (eq (cdr value) elisp--eval-last-sexp-fake-value)
-	(setq debug-on-error (cdr value)))
-      (car value))))
-
-
-;;; Main
+(defun scratch-comment--insert-output (output)
+  "Insert OUTPUT after the expression at point, replacing its result."
+  (skip-chars-forward " \t")
+  (when (looking-at-p ";")
+    (end-of-line))
+  (if (eq (char-after) ?\n)
+      (forward-char)
+    (insert "\n"))
+  (when (looking-at-p ";;=>\\(?: \\|$\\)")
+    (let ((start (point)))
+      (forward-line 1)
+      (while (looking-at-p ";;   ")
+        (forward-line 1))
+      (delete-region start (point))))
+  (let ((lines (split-string output "\n")))
+    (insert ";;=> " (car lines) "\n")
+    (dolist (line (cdr lines))
+      (insert ";;   " line "\n"))))
 
 ;;;###autoload
 (defun scratch-comment-eval-sexp ()
-  "Eval sexp before point and print result as comment.
-see `eval-print-last-sexp'."
+  "Evaluate the preceding sexp and insert its output and value as comments.
+Replace an adjacent result comment and leave point on the following line.
+When evaluation signals an error, leave the existing result in place."
   (interactive)
-  (let ((orig-buf (current-buffer)))
-    (with-temp-buffer
-      (let ((scratch-comment-buffer (current-buffer)))
-        (with-current-buffer orig-buf (scratch-comment--eval-last-sexp t))
-        (string-rectangle (point-min) (point-min) ";;=> ")
-        (when (< (line-end-position) (point-max))
-          (string-rectangle (progn (goto-char (point-min)) (line-beginning-position 2))
-                            (progn (goto-char (point-max)) (line-beginning-position))
-                            ";;   "))
-        (let ((str (buffer-substring (point-min) (point-max))))
-          (with-current-buffer orig-buf
-            (insert "\n")
-            (insert str)
-            (insert "\n")))))))
+  (let ((end (make-marker))
+        output)
+    (unwind-protect
+        (progn
+          (save-excursion
+            (save-restriction
+              (let ((syntax (syntax-ppss)))
+                (when (nth 4 syntax)
+                  (goto-char (nth 8 syntax))))
+              (forward-comment (- (buffer-size)))
+              (set-marker end (point))
+              (setq output (scratch-comment--eval-output))))
+          (atomic-change-group
+            (goto-char end)
+            (scratch-comment--insert-output output)))
+      (set-marker end nil))))
 
 (provide 'scratch-comment)
 

@@ -70,6 +70,8 @@ Clone this repository and add the directory to your ~load-path~:
 
 Simply press ~C-j~ after an Elisp expression in ~lisp-interaction-mode~ (the scratch buffer). The result will be inserted as a comment on the following line.
 
+Press ~C-j~ again after the expression or its result to refresh the comment. Point stays on the line below the result. If evaluation signals an error, Emacs reports it and keeps the previous result.
+
 For multi-line output (such as from ~princ~), each line is properly prefixed:
 
 #+begin_example
@@ -97,8 +99,8 @@ This project uses [[https://github.com/cask/cask][Cask]] for dependency manageme
 # Install Cask (macOS)
 brew install cask
 
-# Run tests
-make test
+# Compile, lint, and run tests
+make build lint test
 #+end_src
 
 * License
