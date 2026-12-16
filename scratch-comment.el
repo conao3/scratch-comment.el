@@ -144,7 +144,7 @@ When evaluation signals an error, leave the existing result in place."
                 (goto-char end)
                 (scratch-comment--insert-output output)
                 (setq next-point (point))))
-            (goto-char next-point))
+            (goto-char next-point)))
       (set-marker end nil))))
 
 ;;;###autoload
