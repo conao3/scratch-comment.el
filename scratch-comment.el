@@ -136,12 +136,15 @@ When evaluation signals an error, leave the existing result in place."
                     (scratch-comment--eval-output
                      (zerop (prefix-numeric-value prefix))))))
           ;; Preserve the caller's point if replacing the output fails.
-          (goto-char
-           (save-excursion
-             (atomic-change-group
-               (goto-char end)
-               (scratch-comment--insert-output output)
-               (point)))))
+          ;; Bind the new point explicitly because `atomic-change-group'
+          ;; returned t instead of the body value on Emacs 26.
+          (let (next-point)
+            (save-excursion
+              (atomic-change-group
+                (goto-char end)
+                (scratch-comment--insert-output output)
+                (setq next-point (point))))
+            (goto-char next-point))
       (set-marker end nil))))
 
 ;;;###autoload
