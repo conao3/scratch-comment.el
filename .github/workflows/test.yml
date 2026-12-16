@@ -12,6 +12,7 @@ jobs:
       matrix:
         emacs_version:
           - '26.1'
+          - '29.4'
           - '30.2'
           - '31.1'
           - 'snapshot'

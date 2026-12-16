@@ -7,6 +7,7 @@ PACKAGE_NAME := scratch-comment
 REPO_NAME    := scratch-comment.el
 
 EMACS        ?= emacs
+PACKAGE_LINT_DIR ?=
 ELS          := $(PACKAGE_NAME).el
 
 GIT_HOOKS    := pre-commit
@@ -35,7 +36,7 @@ help:
 	$(info ========)
 	$(info   - make clean    # Clean compiled files)
 	$(info )
-	$(info This Makefile required `cask`)
+	$(info Lint needs Cask or PACKAGE_LINT_DIR; build and test need only Emacs)
 	$(info See https://github.com/$(REPO_USER)/$(REPO_NAME)#contribution)
 	$(info )
 
@@ -61,12 +62,19 @@ define CHECKDOC
   (kill-emacs (if failed 1 0)))
 endef
 
+ifeq ($(strip $(PACKAGE_LINT_DIR)),)
 lint: .cask
-	cask exec $(EMACS) -Q --batch -l package-lint -f package-lint-batch-and-exit $(ELS)
+LINT_EMACS = cask exec $(EMACS) -Q --batch
+else
+LINT_EMACS = $(EMACS) -Q --batch -L "$(PACKAGE_LINT_DIR)"
+endif
+
+lint:
+	$(LINT_EMACS) -l package-lint --eval '(setq package-lint-batch-fatal-warnings t)' -f package-lint-batch-and-exit $(ELS)
 	$(EMACS) -Q --batch -l checkdoc --eval '$(strip $(CHECKDOC))' $(ELS)
 
-test: build .cask
-	cask exec $(EMACS) -Q --batch -L . -l $(PACKAGE_NAME)-tests.el -f cort-test-run
+test: build
+	$(EMACS) -Q --batch -L . -l $(PACKAGE_NAME)-tests.el -f ert-run-tests-batch-and-exit
 
 clean:
 	rm -rf $(ELS:%.el=%.elc) .cask

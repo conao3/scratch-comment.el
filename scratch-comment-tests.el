@@ -25,86 +25,145 @@
 
 ;;; Code:
 
-(require 'cort)
+(require 'ert)
 (require 'scratch-comment)
 
+(defmacro scratch-comment-test-with-buffer (source &rest body)
+  "Insert SOURCE in a Lisp interaction buffer, then run BODY at the end."
+  (declare (indent 1))
+  (list 'with-temp-buffer
+        '(lisp-interaction-mode)
+        '(setq-local lexical-binding t)
+        (list 'insert source)
+        (cons 'progn body)))
 
-(defun scratch-comment-test-evaluate (source)
-  "Evaluate SOURCE in a temporary Lisp interaction buffer."
-  (with-temp-buffer
-    (lisp-interaction-mode)
-    (setq-local lexical-binding t)
-    (insert source)
+(ert-deftest scratch-comment-insert-result ()
+  (scratch-comment-test-with-buffer "(+ 1 2)"
     (scratch-comment-eval-sexp)
-    (buffer-string)))
+    (should (equal (buffer-string) "(+ 1 2)\n;;=> 3\n"))
+    (should (eobp))))
 
-(cort-deftest scratch-comment-output
-  '((:equal (scratch-comment-test-evaluate "(+ 1 2)")
-            "(+ 1 2)\n;;=> 3\n")
-    (:equal (scratch-comment-test-evaluate "(progn (princ \"hello\\nworld\") t)")
-            "(progn (princ \"hello\\nworld\") t)\n;;=> hello\n;;   world\n;;   t\n")
-    (:equal (scratch-comment-test-evaluate "(progn (print 'hello) t)")
-            "(progn (print 'hello) t)\n;;=> \n;;   hello\n;;   t\n")
-    (:equal (scratch-comment-test-evaluate "(progn (princ \"one\\n\\n\") \"two\")")
-            "(progn (princ \"one\\n\\n\") \"two\")\n;;=> one\n;;   \n;;   \"two\"\n")
-    (:equal (scratch-comment-test-evaluate
-             "(let ((x 42)) (funcall (lambda () x)))")
-            "(let ((x 42)) (funcall (lambda () x)))\n;;=> 42\n")
-    (:equal (with-temp-buffer
-              (lisp-interaction-mode)
-              (setq-local eval-expression-print-length 2)
-              (insert "'(1 2 3)")
-              (scratch-comment-eval-sexp)
-              (buffer-string))
-            "'(1 2 3)\n;;=> (1 2 ...)\n")
-    (:equal (scratch-comment-test-evaluate
-             "(with-temp-buffer (princ \"there\") 42)")
-            "(with-temp-buffer (princ \"there\") 42)\n;;=> there\n;;   42\n")))
+(ert-deftest scratch-comment-insert-and-refresh-with-following-code ()
+  (scratch-comment-test-with-buffer "(+ 1 2) ; keep\n(+ 5 6)"
+    (goto-char (point-min))
+    (forward-sexp)
+    (scratch-comment-eval-sexp)
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string) "(+ 1 2) ; keep\n;;=> 3\n(+ 5 6)"))
+    (should (looking-at-p (regexp-quote "(+ 5 6)")))))
 
-(cort-deftest scratch-comment-replace-output
-  '((:equal
-     (with-temp-buffer
-       (lisp-interaction-mode)
-       (insert "(+ 1 2) ; keep\n;;=> stale\n;;   old line\n;; keep too\n(+ 5 6)")
-       (goto-char (point-min))
-       (forward-sexp)
-       (scratch-comment-eval-sexp)
-       (scratch-comment-eval-sexp)
-       (list (buffer-string) (current-column) (looking-at-p ";; keep too")))
-     '("(+ 1 2) ; keep\n;;=> 3\n;; keep too\n(+ 5 6)" 0 t))
-    (:equal
-     (with-temp-buffer
-       (lisp-interaction-mode)
-       (insert "(+ 1 2)\n;;=> stale\n;;   old line")
-       (scratch-comment-eval-sexp)
-       (scratch-comment-eval-sexp)
-       (list (buffer-string) (eobp)))
-     '("(+ 1 2)\n;;=> 3\n" t))
-    (:equal
-     (with-temp-buffer
-       (lisp-interaction-mode)
-       (insert "(+ 1 2)\n(+ 5 6)")
-       (goto-char (point-min))
-       (forward-sexp)
-       (scratch-comment-eval-sexp)
-       (list (buffer-string) (looking-at-p (regexp-quote "(+ 5 6)"))))
-     '("(+ 1 2)\n;;=> 3\n(+ 5 6)" t))))
+(ert-deftest scratch-comment-preserve-following-comment ()
+  (scratch-comment-test-with-buffer "(+ 1 2)\n;;=> stale\n;;   old line\n;; keep"
+    (goto-char (point-min))
+    (forward-line 2)
+    (forward-char 6)
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string) "(+ 1 2)\n;;=> 3\n;; keep"))
+    (should (looking-at-p ";; keep"))))
 
-(cort-deftest scratch-comment-errors
-  '((:equal
-     (with-temp-buffer
-       (lisp-interaction-mode)
-       (insert "(progn (princ \"partial\") (error \"failure\"))\n;;=> previous\n")
-       (let ((before (buffer-string))
-             (position (point))
-             (eval-expression-debug-on-error nil))
-         (condition-case err
-             (scratch-comment-eval-sexp)
-           (error
-            (list (error-message-string err)
-                  (equal before (buffer-string))
-                  (= position (point)))))))
-     '("failure" t t))))
+(ert-deftest scratch-comment-replace-result-without-final-newline ()
+  (scratch-comment-test-with-buffer "(+ 1 2)\n;;=> stale\n;;   old line"
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string) "(+ 1 2)\n;;=> 3\n"))
+    (should (eobp))))
+
+(ert-deftest scratch-comment-multiline-output ()
+  (dolist (case '(("(progn (princ \"hello\\nworld\") t)"
+                   ";;=> hello\n;;   world\n;;   t\n")
+                  ("(progn (princ \"hello\\nworld\\n\") t)"
+                   ";;=> hello\n;;   world\n;;   t\n")
+                  ("(progn (princ \"one\\n\\n\") \"two\")"
+                   ";;=> one\n;;   \n;;   \"two\"\n")
+                  ("(progn (print 'hello) t)"
+                   ";;=> \n;;   hello\n;;   t\n")
+                  ("(with-temp-buffer (princ \"there\") 42)"
+                   ";;=> there\n;;   42\n")))
+    (scratch-comment-test-with-buffer (car case)
+      (scratch-comment-eval-sexp)
+      (should (equal (buffer-string) (concat (car case) "\n" (cadr case)))))))
+
+(ert-deftest scratch-comment-respects-lexical-binding-and-source-buffer ()
+  (scratch-comment-test-with-buffer
+      "(let ((x 42)) (funcall (lambda () (format \"%s:%s\" x (buffer-name)))))"
+    ;; Use a source-local value to distinguish the source from the output buffer.
+    (let ((name (buffer-name)))
+      (scratch-comment-eval-sexp)
+      (forward-line -1)
+      (should (looking-at-p (regexp-quote (format ";;=> \"42:%s\"" name)))))))
+
+(ert-deftest scratch-comment-bypasses-length-limit-with-zero-prefix ()
+  (scratch-comment-test-with-buffer "(number-sequence 1 100)"
+    (setq-local eval-expression-print-length 2)
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string) "(number-sequence 1 100)\n;;=> (1 2 ...)\n"))
+    (let ((current-prefix-arg 0))
+      (call-interactively #'scratch-comment-eval-sexp))
+    (let ((print-length nil)
+          (print-level nil))
+      (should (equal (buffer-string)
+                     (format "(number-sequence 1 100)\n;;=> %S\n"
+                             (number-sequence 1 100)))))))
+
+(ert-deftest scratch-comment-bypasses-depth-limit-with-zero-prefix ()
+  (scratch-comment-test-with-buffer "'(1 (2 (3 4)))"
+    (setq-local eval-expression-print-level 1)
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string) "'(1 (2 (3 4)))\n;;=> (1 ...)\n"))
+    (scratch-comment-eval-sexp 0)
+    (should (equal (buffer-string) "'(1 (2 (3 4)))\n;;=> (1 (2 (3 4)))\n"))))
+
+(ert-deftest scratch-comment-error-keeps-result-and-point ()
+  (scratch-comment-test-with-buffer
+      "(progn (princ \"partial\") (error \"failure\"))\n;;=> previous\n"
+    (let ((before (buffer-string))
+          (position (point))
+          (eval-expression-debug-on-error nil))
+      (should-error (scratch-comment-eval-sexp) :type 'error)
+      (should (equal before (buffer-string)))
+      (should (= position (point))))))
+
+(ert-deftest scratch-comment-read-only-buffer-is-not-evaluated ()
+  (scratch-comment-test-with-buffer "(setq-local fill-column 1234)"
+    (setq-local fill-column 72)
+    (setq buffer-read-only t)
+    (should-error (scratch-comment-eval-sexp) :type 'buffer-read-only)
+    (should (= fill-column 72))))
+
+(ert-deftest scratch-comment-failed-replacement-keeps-result-and-point ()
+  (scratch-comment-test-with-buffer "(+ 1 2)\n;;=> previous\n"
+    (save-excursion
+      (goto-char (point-min))
+      (forward-line 1)
+      (add-text-properties (point) (point-max) '(read-only t)))
+    (let ((before (buffer-string))
+          (position (point)))
+      (should-error (scratch-comment-eval-sexp) :type 'text-read-only)
+      (should (equal-including-properties before (buffer-string)))
+      (should (= position (point))))))
+
+(ert-deftest scratch-comment-copy-result-without-reevaluation ()
+  (scratch-comment-test-with-buffer
+      "(error \"do not evaluate\")\n;;=>  one\n;;   \n;;   two\n;; keep"
+    (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 1)
+      (let ((before (buffer-string))
+            (position (point)))
+        (scratch-comment-copy-result)
+        (should (equal (car kill-ring) " one\n\ntwo"))
+        (should (equal before (buffer-string)))
+        (should (= position (point)))))))
+
+(ert-deftest scratch-comment-copy-result-missing ()
+  (scratch-comment-test-with-buffer "(+ 1 2)\n;;=> not an adjacent result\n"
+    (goto-char (point-min))
+    (end-of-line)
+    (insert "\n;; ordinary comment")
+    (let ((kill-ring '("keep"))
+          interprogram-cut-function)
+      (should-error (scratch-comment-copy-result) :type 'user-error)
+      (should (equal kill-ring '("keep"))))))
 
 ;; Local Variables:
 ;; indent-tabs-mode: nil

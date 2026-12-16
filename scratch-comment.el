@@ -45,8 +45,21 @@
 
 ;;; Functions
 
-(defun scratch-comment--eval-output ()
-  "Evaluate the sexp before point and return its output as a string."
+(defconst scratch-comment--first-prefix ";;=> ")
+(defconst scratch-comment--continuation-prefix ";;   ")
+
+(defun scratch-comment--goto-sexp-end ()
+  "Move back over whitespace and comments to the expression to evaluate."
+  (let ((syntax (syntax-ppss)))
+    (when (nth 4 syntax)
+      (goto-char (nth 8 syntax))))
+  (forward-comment (- (buffer-size))))
+
+(defun scratch-comment--eval-output (unlimited)
+  "Evaluate the sexp before point and return its output and value as a string.
+When UNLIMITED is non-nil, print the value without length or depth limits."
+  ;; Unlike 'eval-print-last-sexp', keep the final value on its own
+  ;; line even if the evaluated code did not end its output with a newline.
   (let ((source (current-buffer)))
     (with-temp-buffer
       (let* ((standard-output (current-buffer))
@@ -59,52 +72,104 @@
         (unless (bolp)
           (insert "\n"))
         (with-current-buffer source
-          (let ((print-length eval-expression-print-length)
-                (print-level eval-expression-print-level))
+          (let ((print-length (unless unlimited eval-expression-print-length))
+                (print-level (unless unlimited eval-expression-print-level)))
             (prin1 value standard-output)))
         (buffer-substring-no-properties (point-min) (point-max))))))
 
-(defun scratch-comment--insert-output (output)
-  "Insert OUTPUT after the expression at point, replacing its result."
+(defun scratch-comment--goto-result-line ()
+  "Go to the line below the expression at point, if it exists.
+Return non-nil if that line exists, or leave point at the insertion site."
   (skip-chars-forward " \t")
   (when (looking-at-p ";")
     (end-of-line))
-  (if (eq (char-after) ?\n)
-      (forward-char)
-    (insert "\n"))
-  (when (looking-at-p ";;=>\\(?: \\|$\\)")
-    (let ((start (point)))
+  (when (eq (char-after) ?\n)
+    (forward-char)
+    t))
+
+(defun scratch-comment--result-end ()
+  "Return the end of a result block starting at point, or nil."
+  (when (looking-at-p (concat (regexp-quote
+                              (substring scratch-comment--first-prefix 0 -1))
+                             "\\(?: \\|$\\)"))
+    (save-excursion
       (forward-line 1)
-      (while (looking-at-p ";;   ")
+      (while (looking-at-p (regexp-quote scratch-comment--continuation-prefix))
         (forward-line 1))
-      (delete-region start (point))))
-  (let ((lines (split-string output "\n")))
-    (insert ";;=> " (car lines) "\n")
-    (dolist (line (cdr lines))
-      (insert ";;   " line "\n"))))
+      (point))))
+
+(defun scratch-comment--insert-output (output)
+  "Insert OUTPUT after the expression at point, replacing its result."
+  (unless (scratch-comment--goto-result-line)
+    (insert "\n"))
+  (let ((end (scratch-comment--result-end))
+        (lines (split-string output "\n" nil)))
+    (when end
+      (delete-region (point) end))
+    (insert (mapconcat #'identity
+                       (cons (concat scratch-comment--first-prefix (car lines))
+                             (mapcar (lambda (line)
+                                       (concat scratch-comment--continuation-prefix
+                                               line))
+                                     (cdr lines)))
+                       "\n")
+            "\n")))
 
 ;;;###autoload
-(defun scratch-comment-eval-sexp ()
+(defun scratch-comment-eval-sexp (&optional prefix)
   "Evaluate the preceding sexp and insert its output and value as comments.
 Replace an adjacent result comment and leave point on the following line.
+With a zero PREFIX argument (\\[universal-argument] 0), print the return
+value without length or depth limits.
 When evaluation signals an error, leave the existing result in place."
-  (interactive)
+  (interactive "P")
+  (barf-if-buffer-read-only)
   (let ((end (make-marker))
         output)
     (unwind-protect
         (progn
           (save-excursion
             (save-restriction
-              (let ((syntax (syntax-ppss)))
-                (when (nth 4 syntax)
-                  (goto-char (nth 8 syntax))))
-              (forward-comment (- (buffer-size)))
+              (scratch-comment--goto-sexp-end)
               (set-marker end (point))
-              (setq output (scratch-comment--eval-output))))
-          (atomic-change-group
-            (goto-char end)
-            (scratch-comment--insert-output output)))
+              (setq output
+                    (scratch-comment--eval-output
+                     (zerop (prefix-numeric-value prefix))))))
+          ;; Preserve the caller's point if replacing the output fails.
+          (goto-char
+           (save-excursion
+             (atomic-change-group
+               (goto-char end)
+               (scratch-comment--insert-output output)
+               (point)))))
       (set-marker end nil))))
+
+;;;###autoload
+(defun scratch-comment-copy-result ()
+  "Copy the preceding expression's result to the kill ring as plain text.
+Point can be after the expression, in its result, or just below it.
+Do not evaluate the expression or change the buffer."
+  (interactive)
+  (let ((output
+         (save-excursion
+           (scratch-comment--goto-sexp-end)
+           (let ((end (and (scratch-comment--goto-result-line)
+                           (scratch-comment--result-end)))
+                 (prefix scratch-comment--first-prefix)
+                 lines)
+             (unless end
+               (user-error "No scratch-comment result after the expression"))
+             (while (< (point) end)
+               (push (buffer-substring-no-properties
+                      (min (line-end-position) (+ (point) (length prefix)))
+                      (line-end-position))
+                     lines)
+               (setq prefix scratch-comment--continuation-prefix)
+               (forward-line 1))
+             (mapconcat #'identity (nreverse lines) "\n")))))
+    (kill-new output)
+    (when (called-interactively-p 'interactive)
+      (message "Copied scratch result"))))
 
 (provide 'scratch-comment)
 

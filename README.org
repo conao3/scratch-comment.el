@@ -70,9 +70,9 @@ Clone this repository and add the directory to your ~load-path~:
 
 Simply press ~C-j~ after an Elisp expression in ~lisp-interaction-mode~ (the scratch buffer). The result will be inserted as a comment on the following line.
 
-Press ~C-j~ again after the expression or its result to refresh the comment. Point stays on the line below the result. If evaluation signals an error, Emacs reports it and keeps the previous result.
+Press ~C-j~ again after the expression or its result to refresh the comment. Point moves to the line below the result. If evaluation signals an error, Emacs reports it and keeps the previous result.
 
-For multi-line output (such as from ~princ~), each line is properly prefixed:
+Output from ~princ~ and other printing functions is included. The return value starts on its own line, even if the output does not end with a newline:
 
 #+begin_example
 (progn (princ "hello\nworld") t)
@@ -80,6 +80,10 @@ For multi-line output (such as from ~princ~), each line is properly prefixed:
 ;;   world
 ;;   t
 #+end_example
+
+Results normally follow Emacs' ~eval-expression-print-length~ and ~eval-expression-print-level~ settings. Use ~C-0 C-j~ (or ~C-u 0 C-j~) to refresh a result without either limit.
+
+Use ~M-x scratch-comment-copy-result~ after an expression or inside its result to copy the displayed text without the comment prefixes. This does not re-evaluate the expression.
 
 To restore the default behavior:
 
@@ -93,14 +97,16 @@ Contributions are welcome. Please feel free to submit issues and pull requests o
 
 ** Running Tests
 
-This project uses [[https://github.com/cask/cask][Cask]] for dependency management.
+Compilation and the ERT tests need only Emacs:
 
 #+begin_src shell
-# Install Cask (macOS)
-brew install cask
+make build test
+#+end_src
 
-# Compile, lint, and run tests
-make build lint test
+Run ~make lint~ for package-lint and checkdoc. By default, [[https://github.com/cask/cask][Cask]] installs the linter. To use an existing local installation without Cask, run:
+
+#+begin_src shell
+make lint PACKAGE_LINT_DIR=/path/to/package-lint
 #+end_src
 
 * License
