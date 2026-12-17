@@ -55,6 +55,25 @@
       (goto-char (nth 8 syntax))))
   (forward-comment (- (buffer-size))))
 
+(defun scratch-comment--eval-with-debug (fn)
+  "Call FN with `eval-expression-debug-on-error' handling."
+  (cond
+   ((null eval-expression-debug-on-error)
+    (funcall fn))
+   ((and (fboundp 'handler-bind-1)
+         (fboundp 'eval-expression--debug))
+    (handler-bind-1 fn '(error) #'eval-expression--debug))
+   (t
+    (let* ((sentinel (make-symbol "t"))
+           (new-debug-on-error sentinel))
+      (unwind-protect
+          (let ((debug-on-error sentinel))
+            (unwind-protect
+                (funcall fn)
+              (setq new-debug-on-error debug-on-error)))
+        (unless (eq new-debug-on-error sentinel)
+          (setq debug-on-error new-debug-on-error)))))))
+
 (defun scratch-comment--eval-output (unlimited)
   "Evaluate the sexp before point and return its output and value as a string.
 When UNLIMITED is non-nil, print the value without length or depth limits."
@@ -64,10 +83,10 @@ When UNLIMITED is non-nil, print the value without length or depth limits."
     (with-temp-buffer
       (let* ((standard-output (current-buffer))
              (value (with-current-buffer source
-                      (let ((debug-on-error (or eval-expression-debug-on-error
-                                                debug-on-error)))
-                        (eval (eval-sexp-add-defvars (elisp--preceding-sexp))
-                              lexical-binding)))))
+                      (scratch-comment--eval-with-debug
+                       (lambda ()
+                         (eval (eval-sexp-add-defvars (elisp--preceding-sexp))
+                               lexical-binding))))))
         (goto-char (point-max))
         (unless (bolp)
           (insert "\n"))

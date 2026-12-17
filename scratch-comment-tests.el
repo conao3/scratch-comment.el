@@ -122,6 +122,127 @@
       (should (equal before (buffer-string)))
       (should (= position (point))))))
 
+(ert-deftest scratch-comment-eval-without-fake-value-variable ()
+  (let* ((sym 'elisp--eval-last-sexp-fake-value)
+         (had-var (boundp sym))
+         (saved (when had-var (symbol-value sym))))
+    (unwind-protect
+        (progn
+          (makunbound sym)
+          (let ((eval-expression-debug-on-error t))
+            (scratch-comment-test-with-buffer "(+ 1 2)"
+              (scratch-comment-eval-sexp)
+              (should (equal (buffer-string) "(+ 1 2)\n;;=> 3\n")))))
+      (when had-var
+        (set sym saved)))))
+
+(ert-deftest scratch-comment-preserves-debug-on-error-mutations ()
+  (dolist (eval-debug '(t nil))
+    (let ((eval-expression-debug-on-error eval-debug)
+          (debug-on-error nil))
+      (scratch-comment-test-with-buffer "(setq debug-on-error t)"
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string) "(setq debug-on-error t)\n;;=> t\n")))
+      (should (eq debug-on-error t)))
+    (let ((eval-expression-debug-on-error eval-debug)
+          (debug-on-error t))
+      (scratch-comment-test-with-buffer "(setq debug-on-error nil)"
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string) "(setq debug-on-error nil)\n;;=> nil\n")))
+      (should (eq debug-on-error nil)))
+    (let ((eval-expression-debug-on-error eval-debug)
+          (debug-on-error '(void-variable)))
+      (scratch-comment-test-with-buffer "(+ 1 2)"
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string) "(+ 1 2)\n;;=> 3\n")))
+      (should (equal debug-on-error '(void-variable)))))
+  (let ((eval-expression-debug-on-error nil)
+        (debug-on-error nil))
+    (scratch-comment-test-with-buffer "(toggle-debug-on-error)"
+      (scratch-comment-eval-sexp))
+    (should (eq debug-on-error t))
+    (scratch-comment-test-with-buffer "(toggle-debug-on-error)"
+      (scratch-comment-eval-sexp))
+    (should (eq debug-on-error nil)))
+  (when (and (fboundp 'handler-bind-1)
+             (fboundp 'eval-expression--debug))
+    (let ((eval-expression-debug-on-error t)
+          (debug-on-error nil))
+      (scratch-comment-test-with-buffer "debug-on-error"
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string) "debug-on-error\n;;=> nil\n")))
+      (scratch-comment-test-with-buffer "(toggle-debug-on-error)"
+        (scratch-comment-eval-sexp))
+      (should (eq debug-on-error t))
+      (scratch-comment-test-with-buffer "(toggle-debug-on-error)"
+        (scratch-comment-eval-sexp))
+      (should (eq debug-on-error nil)))))
+
+(ert-deftest scratch-comment-preserves-debug-on-error-mutation-before-error ()
+  (let ((eval-expression-debug-on-error t)
+        (debug-on-error nil)
+        (debugger (lambda (&rest _) nil)))
+    (scratch-comment-test-with-buffer
+        "(progn (setq debug-on-error t) (error \"failure\"))\n;;=> previous\n"
+      (let ((before (buffer-string))
+            (position (point)))
+        (should-error (scratch-comment-eval-sexp) :type 'error)
+        (should (equal before (buffer-string)))
+        (should (= position (point)))))
+    (should (eq debug-on-error t))))
+
+(ert-deftest scratch-comment-debug-on-error-invokes-debugger ()
+  (when (and (fboundp 'handler-bind-1)
+             (fboundp 'eval-expression--debug))
+    (let* ((calls nil)
+           (debugger (lambda (&rest args)
+                       (push args calls)
+                       nil))
+           (eval-expression-debug-on-error t)
+           (debug-on-error nil))
+      (scratch-comment-test-with-buffer
+          "(error \"boom\")\n;;=> previous\n"
+        (let ((before (buffer-string))
+              (position (point)))
+          (should-error (scratch-comment-eval-sexp) :type 'error)
+          (should (equal before (buffer-string)))
+          (should (= position (point)))))
+      (should (= (length calls) 1))
+      (should (eq (nth 0 (car calls)) 'error))
+      (should (equal (nth 1 (car calls)) '(error "boom")))
+      (setq calls nil)
+      (scratch-comment-test-with-buffer
+          "(condition-case nil (error \"caught\") (error 'recovered))"
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string)
+                       "(condition-case nil (error \"caught\") (error 'recovered))\n;;=> recovered\n")))
+      (should (null calls)))
+    (let* ((calls nil)
+           (debugger (lambda (&rest args)
+                       (push args calls)
+                       (throw 'debugger-quit 'aborted)))
+           (eval-expression-debug-on-error t)
+           (debug-on-error nil))
+      (scratch-comment-test-with-buffer
+          "(error \"boom\")\n;;=> previous\n"
+        (let ((before (buffer-string))
+              (position (point)))
+          (should (eq (catch 'debugger-quit
+                        (scratch-comment-eval-sexp))
+                      'aborted))
+          (should (equal before (buffer-string)))
+          (should (= position (point)))))
+      (should (= (length calls) 1)))
+    (let* ((calls nil)
+           (debugger (lambda (&rest args)
+                       (push args calls)
+                       nil))
+           (eval-expression-debug-on-error nil)
+           (debug-on-error nil))
+      (scratch-comment-test-with-buffer "(error \"boom\")\n;;=> previous\n"
+        (should-error (scratch-comment-eval-sexp) :type 'error))
+      (should (null calls)))))
+
 (ert-deftest scratch-comment-read-only-buffer-is-not-evaluated ()
   (scratch-comment-test-with-buffer "(setq-local fill-column 1234)"
     (setq-local fill-column 72)
