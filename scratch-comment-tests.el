@@ -84,7 +84,7 @@
 
 (ert-deftest scratch-comment-respects-lexical-binding-and-source-buffer ()
   (scratch-comment-test-with-buffer
-      "(let ((x 42)) (funcall (lambda () (format \"%s:%s\" x (buffer-name)))))"
+      "(format \"%s:%s\" (funcall (let ((x 42)) (lambda () x))) (buffer-name))"
     ;; Use a source-local value to distinguish the source from the output buffer.
     (let ((name (buffer-name)))
       (scratch-comment-eval-sexp)
@@ -261,6 +261,53 @@
       (should-error (scratch-comment-eval-sexp) :type 'text-read-only)
       (should (equal-including-properties before (buffer-string)))
       (should (= position (point))))))
+
+(ert-deftest scratch-comment-failed-insertion-restores-deleted-result ()
+  (scratch-comment-test-with-buffer "(+ 1 2)\n;;=> previous\n"
+    (let ((before (buffer-string))
+          (position (point))
+          deleted)
+      (add-hook 'before-change-functions
+                (lambda (beg end)
+                  (if (= beg end)
+                      (when deleted
+                        (setq deleted nil)
+                        (error "Insertion failed"))
+                    (setq deleted t)))
+                nil t)
+      (should-error (scratch-comment-eval-sexp) :type 'error)
+      (should (equal before (buffer-string)))
+      (should (= position (point))))))
+
+(ert-deftest scratch-comment-stripped-result ()
+  (dolist (case '((";;=>\n;;   two\n" "\ntwo")
+                  (";;=> one\n;;\n;;\n;;   two\n" "one\n\n\ntwo")
+                  ;; A bare comment after the result is not part of it.
+                  (";;=> one\n" "one" ";;\n;; keep")
+                  (";;=> one\n;;   two\n" "one\ntwo" ";;")))
+    (let ((rest (or (nth 2 case) "")))
+      (scratch-comment-test-with-buffer
+          (concat "(+ 1 2)\n" (car case) rest)
+        (goto-char (point-min))
+        (forward-sexp)
+        (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+          (scratch-comment-copy-result)
+          (should (equal (car kill-ring) (cadr case))))
+        (scratch-comment-eval-sexp)
+        (should (equal (buffer-string)
+                       (concat "(+ 1 2)\n;;=> 3\n" rest)))))))
+
+(ert-deftest scratch-comment-indented-result ()
+  (scratch-comment-test-with-buffer
+      "(progn\n  (+ 1 2)\n  ;;=> one\n  ;;\n  ;;    two\n;;   keep\n  )"
+    (goto-char (point-min))
+    (search-forward "(+ 1 2)")
+    (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+      (scratch-comment-copy-result)
+      (should (equal (car kill-ring) "one\n\n two")))
+    (scratch-comment-eval-sexp)
+    (should (equal (buffer-string)
+                   "(progn\n  (+ 1 2)\n;;=> 3\n;;   keep\n  )"))))
 
 (ert-deftest scratch-comment-copy-result-without-reevaluation ()
   (scratch-comment-test-with-buffer

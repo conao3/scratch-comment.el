@@ -107,15 +107,28 @@ Return non-nil if that line exists, or leave point at the insertion site."
     t))
 
 (defun scratch-comment--result-end ()
-  "Return the end of a result block starting at point, or nil."
-  (when (looking-at-p (concat (regexp-quote
-                              (substring scratch-comment--first-prefix 0 -1))
-                             "\\(?: \\|$\\)"))
-    (save-excursion
-      (forward-line 1)
-      (while (looking-at-p (regexp-quote scratch-comment--continuation-prefix))
-        (forward-line 1))
-      (point))))
+  "Return the end of a result block starting at point, or nil.
+The block may be indented, but every line needs the same indentation.
+Blank output lines may have lost their trailing spaces."
+  (when (looking-at (concat "\\([ \t]*\\)"
+                            (regexp-quote
+                             (substring scratch-comment--first-prefix 0 -1))
+                            "\\(?: \\|$\\)"))
+    (let ((continuation (concat (regexp-quote (match-string 1))
+                                ";;\\(?:\\("
+                                (regexp-quote
+                                 (substring scratch-comment--continuation-prefix 2))
+                                "\\)\\|$\\)"))
+          end)
+      (save-excursion
+        (forward-line 1)
+        (setq end (point))
+        ;; A bare ";;" belongs to the block only if a prefixed line follows.
+        (while (looking-at continuation)
+          (forward-line 1)
+          (when (match-beginning 1)
+            (setq end (point)))))
+      end)))
 
 (defun scratch-comment--insert-output (output)
   "Insert OUTPUT after the expression at point, replacing its result."
@@ -182,6 +195,7 @@ Do not evaluate the expression or change the buffer."
              (unless end
                (user-error "No scratch-comment result after the expression"))
              (while (< (point) end)
+               (skip-chars-forward " \t")
                (push (buffer-substring-no-properties
                       (min (line-end-position) (+ (point) (length prefix)))
                       (line-end-position))
