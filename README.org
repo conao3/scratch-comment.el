@@ -1,52 +1,20 @@
-#+title: scratch-comment.el
-#+author: Naoya Yamashita
+#+author: conao3
 
-[[https://github.com/conao3/scratch-comment.el/blob/master/LICENSE][https://img.shields.io/github/license/conao3/scratch-comment.el.svg?style=flat-square]]
-[[https://github.com/conao3/scratch-comment.el/releases][https://img.shields.io/github/tag/conao3/scratch-comment.el.svg?style=flat-square]]
-[[https://github.com/conao3/scratch-comment.el/actions][https://github.com/conao3/scratch-comment.el/workflows/Main%20workflow/badge.svg]]
+#+html: <p align="center"><a href="https://github.com/conao3/scratch-comment.el/actions/workflows/test.yml"><img src="https://github.com/conao3/scratch-comment.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://github.com/conao3/scratch-comment.el/releases"><img src="https://img.shields.io/github/v/tag/conao3/scratch-comment.el" alt="Latest tag"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/scratch-comment.el" alt="License"></a></p>
 
-Insert Elisp evaluation results as comments in your scratch buffer.
+#+html: <p align="center"><a href="#quick-start">Quick start</a> | <a href="#before-and-after">Before and after</a> | <a href="#commands">Commands</a> | <a href="#license">License</a></p>
 
-[[https://raw.githubusercontent.com/conao3/files/master/blob/scratch-comment.el/scratch-comment.gif]]
+#+html: <h1>scratch-comment.el</h1>
 
-* Overview
+In ~lisp-interaction-mode~ scratch buffers, ~C-j~ (~eval-print-last-sexp~) inserts raw output directly into the buffer, turning results into code and breaking repeated evaluation. ~scratch-comment~ inserts output as inline comments (~;;=> ~ on the first line and ~;;   ~ on continuation lines) and refreshes them in place on every re-evaluation.
 
-When working in Emacs' scratch buffer, the default ~C-j~ (~eval-print-last-sexp~) inserts evaluation results directly into the buffer. This can clutter your workspace and make it harder to re-evaluate expressions.
+#+html: <p align="center"><img src="https://raw.githubusercontent.com/conao3/files/master/blob/scratch-comment.el/scratch-comment.gif" alt="scratch-comment demo"></p>
 
-~scratch-comment.el~ provides an alternative: evaluation results are inserted as properly formatted comments, keeping your code clean and re-evaluatable.
+* Quick start
 
-#+begin_example
-;; Before (with eval-print-last-sexp):
-(+ 1 2)
-3
+~scratch-comment~ requires Emacs 26.1 or later and is available on MELPA.
 
-;; After (with scratch-comment):
-(+ 1 2)
-;;=> 3
-#+end_example
-
-* Requirements
-
-- Emacs 26.1 or later
-
-* Installation
-
-** Using package.el (MELPA)
-
-#+begin_src emacs-lisp
-(package-install 'scratch-comment)
-#+end_src
-
-** Using use-package
-
-#+begin_src emacs-lisp
-(use-package scratch-comment
-  :ensure t
-  :bind (:map lisp-interaction-mode-map
-              ("C-j" . scratch-comment-eval-sexp)))
-#+end_src
-
-** Using leaf
+Install with ~leaf~:
 
 #+begin_src emacs-lisp
 (leaf scratch-comment
@@ -56,63 +24,54 @@ When working in Emacs' scratch buffer, the default ~C-j~ (~eval-print-last-sexp~
           ("C-j" . scratch-comment-eval-sexp))))
 #+end_src
 
-** Manual Installation
-
-Clone this repository and add the directory to your ~load-path~:
+Or with ~use-package~:
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path "/path/to/scratch-comment.el")
-(require 'scratch-comment)
-(define-key lisp-interaction-mode-map (kbd "C-j") 'scratch-comment-eval-sexp)
+(use-package scratch-comment
+  :ensure t
+  :bind (:map lisp-interaction-mode-map
+              ("C-j" . scratch-comment-eval-sexp)))
 #+end_src
 
-* Usage
+Open ~*scratch*~ (or any ~lisp-interaction-mode~ buffer), place point after an expression, and press ~C-j~.
 
-Simply press ~C-j~ after an Elisp expression in ~lisp-interaction-mode~ (the scratch buffer). The result will be inserted as a comment on the following line.
+* Before and after
 
-Press ~C-j~ again after the expression or its result to refresh the comment. Point moves to the line below the result. If evaluation signals an error, Emacs reports it and keeps the previous result.
+With the default ~eval-print-last-sexp~ (~C-j~), raw results land directly in the buffer:
 
-Output from ~princ~ and other printing functions is included. The return value starts on its own line, even if the output does not end with a newline:
+#+begin_src emacs-lisp
+(+ 1 2)
+3
+#+end_src
 
-#+begin_example
-(progn (princ "hello\nworld") t)
+With ~scratch-comment-eval-sexp~, both the return value and printed output appear as refreshable comments:
+
+#+begin_src emacs-lisp
+(+ 1 2)
+;;=> 3
+
+(progn
+  (princ "hello\nworld")
+  t)
 ;;=> hello
 ;;   world
 ;;   t
-#+end_example
-
-Results normally follow Emacs' ~eval-expression-print-length~ and ~eval-expression-print-level~ settings. Use ~C-0 C-j~ (or ~C-u 0 C-j~) to refresh a result without either limit.
-
-Use ~M-x scratch-comment-copy-result~ after an expression or inside its result to copy the displayed text without the comment prefixes. This does not re-evaluate the expression.
-
-To restore the default behavior:
-
-#+begin_src emacs-lisp
-(define-key lisp-interaction-mode-map (kbd "C-j") 'eval-print-last-sexp)
 #+end_src
 
-* Contributing
+* Commands
 
-Contributions are welcome. Please feel free to submit issues and pull requests on GitHub.
+| Command                       | Description                                                            |
+|-------------------------------+------------------------------------------------------------------------|
+| ~scratch-comment-eval-sexp~   | Evaluate the sexp before point and insert or update its result comment |
+| ~scratch-comment-copy-result~ | Copy the result comment to the kill ring without ~;;=>~ / ~;;  ~ marks |
 
-** Running Tests
+** Behavior details
 
-Compilation and the ERT tests need only Emacs:
-
-#+begin_src shell
-make build test
-#+end_src
-
-Run ~make lint~ for package-lint and checkdoc. By default, [[https://github.com/cask/cask][Cask]] installs the linter. To use an existing local installation without Cask, run:
-
-#+begin_src shell
-make lint PACKAGE_LINT_DIR=/path/to/package-lint
-#+end_src
+- Captures both printed output (~princ~, ~prin1~, ~print~) and the expression's return value.
+- Honors ~eval-expression-print-length~ and ~eval-expression-print-level~; pass ~C-u 0~ or ~C-0~ to print without truncation.
+- Preserves the previous comment block when evaluation signals an error.
+- Moves point below the result block so you can keep typing immediately.
 
 * License
 
-GPL-3.0. See [[https://github.com/conao3/scratch-comment.el/blob/master/LICENSE][LICENSE]] for details.
-
-* Author
-
-Naoya Yamashita ([[https://github.com/conao3][conao3]])
+Licensed under the GNU General Public License v3.0. See [[file:LICENSE][LICENSE]] for details.
